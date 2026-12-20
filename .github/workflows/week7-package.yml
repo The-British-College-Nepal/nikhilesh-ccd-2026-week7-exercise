@@ -1,37 +1,32 @@
-name: Package Week 7 calculator
+name: Verify live Week 7 calculator
 on:
   push:
     branches: [feature/week7-package]
 permissions:
   contents: read
 jobs:
-  package:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 6
+    env:
+      SERVICE_URL: http://week7javacalculator-env.eba-34vitt7q.ap-southeast-2.elasticbeanstalk.com
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: corretto
           java-version: '21'
-      - name: Test and package
-        run: mvn -B -f calculator-webservice/pom.xml clean package
-      - name: Run local Java client smoke test
+      - name: Verify the deployed service from Java
         run: |
-          java -jar calculator-webservice/target/calculator-webservice-1.0.0.jar > service.log 2>&1 &
-          server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-          if ! curl -fsS --retry 20 --retry-connrefused --retry-delay 1 http://localhost:5000/; then
-            cat service.log
-            exit 1
-          fi
+          for attempt in {1..42}; do
+            if curl -fsS --max-time 5 "$SERVICE_URL/"; then break; fi
+            sleep 5
+          done
+          echo
+          curl -fsS --max-time 10 "$SERVICE_URL/api/info"
+          echo
           javac -d /tmp/week7-client calculator-client/src/CalculatorClient.java
-          printf '%s\n' http://localhost:5000 9 2 | java -cp /tmp/week7-client CalculatorClient | tee client.log
+          printf '%s\n' "$SERVICE_URL" 9 2 | java -cp /tmp/week7-client CalculatorClient | tee client.log
           test "$(grep -c '\[200\]' client.log)" -eq 4
-          test "$(curl -s -o /dev/null -w '%{http_code}' 'http://localhost:5000/api/divide?a=9&b=0')" = 400
-      - uses: actions/upload-artifact@v4
-        with:
-          name: week7-calculator-jar
-          path: calculator-webservice/target/calculator-webservice-1.0.0.jar
-          if-no-files-found: error
-          retention-days: 1
+          test "$(curl -s -o /tmp/divide.json -w '%{http_code}' "$SERVICE_URL/api/divide?a=9&b=0")" = 400
+          cat /tmp/divide.json
